@@ -16,66 +16,87 @@ El sistema opera bajo una arquitectura modular donde la interfaz de usuario, la 
 
 ## 3. Componentes Principales
 
-* **`src/main.c`**: Es el punto de entrada del programa. Maneja la interfaz de usuario (menú interactivo), recolecta las rutas de origen/destino y orquesta las llamadas a los demás módulos. También aloja el benchmark (medición de tiempos).
-* **`src/backup_engine.c`**: Contiene la lógica de bajo nivel (Rol de *Kernel Engine*). Implementa la seudofunción `sys_smart_copy`, manejando descriptores de archivo, buffers dinámicos, `errno` y el cierre seguro de recursos.
-* **`src/choose_strategy.c`**: Actúa como el cerebro del sistema (Rol de *Arquitecto*). Analiza los metadatos de los archivos mediante `stat()` para decidir si se omite el backup (`needs_backup`) y qué estrategia de copia usar (`choose_strategy`).
+* **`src/main.c`**: Es el punto de entrada del programa. Maneja la interfaz de usuario (menú interactivo), recolecta las rutas de origen/destino y realiza las llamadas a los demás módulos. También aloja el benchmark (medición de tiempos).
+* **`src/backup_engine.c`**: Contiene la lógica de bajo nivel (*Kernel Engine*). Implementa la seudofunción `sys_smart_copy`, manejando descriptores de archivo, buffers dinámicos, `errno` y el cierre seguro de recursos.
+* **`src/choose_strategy.c`**: Es el organizador o el cerebro del sistema (*Arquitecto*). Analiza los metadatos de los archivos mediante `stat()` para decidir si se omite el backup (`needs_backup`) y qué estrategia de copia usar (`choose_strategy`).
 * **`include/smart_copy.h`**: El contrato del sistema. Define las firmas de las funciones, las macros de configuración y los umbrales de tamaño (ej. `THRESHOLD_SMALL` de 1MB).
-* **`bin/SmartBackup`**: El ejecutable binario final generado tras la compilación.
-* **`tests/`**: Scripts de automatización en Bash (`bench_1kb.sh`, `bench_1mb.sh`, `bench_1gb.sh`) para realizar pruebas de estrés y rendimiento aisladas.
+* **`bin/SmartBackup`**: El ejecutable binario final generado tras la compilación por el Makefile.
+* **`tests/`**: Scripts de automatización en Bash (`bench_1kb.sh`, `bench_1mb.sh`, `bench_1gb.sh`) para realizar pruebas rápidas y rendimiento aisladas.
 
 ## 4. Dependencias Externas
 * **Compilador:** `gcc` con soporte para estándar C11 (`-std=c11`).
 * **Librerías POSIX:** Uso de `-D_POSIX_C_SOURCE=199309L` para acceso a estructuras y funciones avanzadas del sistema operativo.
-* **Librería de Tiempo (`librt`):** Uso de la bandera `-lrt` en el Makefile para enlazar la librería de *Real-Time* necesaria para mediciones de reloj de alta precisión (ej. `clock_gettime`).
-* **Entorno:** Requiere un kernel Linux (o WSL) debido al uso de llamadas directas al sistema como `open()`, `read()`, `write()`, y funciones como `stat()`.
+* **Librería de Tiempo (`librt`):** Uso de la bandera `-lrt` en el Makefile para enlazar la librería de *Real-Time* necesaria para mediciones de reloj de alta precisión (`clock_gettime`).
+* **Entorno:** Requiere un kernel Linux (WSL) debido al uso de llamadas directas al sistema como `open()`, `read()`, `write()`, y funciones como `stat()`.
 
 ## 5. Patrones de Diseño y Decisiones Clave
-* **Modularidad (Separation of Concerns):** Se dividió la lógica en múltiples archivos `.c` para separar la interfaz (`main`), la toma de decisiones (`choose_strategy`) y la interacción con el OS (`backup_engine`). Esto facilita el mantenimiento y previene el "código espagueti".
-* **Estrategias de Optimización (Dynamic Buffering):** * Archivos < 1MB: Se delegan a `User Space` porque el buffering interno de `stdio.h` es suficientemente rápido.
+* **Modularidad:** Se dividió la lógica en múltiples archivos `.c` para separar la interfaz (`main`), la toma de decisiones (`choose_strategy`) y la interacción con el SO (`backup_engine`). Esto facilita el mantenimiento y previene el "código espagueti".
+* **Estrategias de Optimización:**
+  * Archivos < 1MB: Se delegan a `User Space` porque el buffering interno de `stdio.h` es suficientemente rápido.
   * Archivos 1MB - 100MB: Se envían a `Kernel Space` con un buffer que empareja el tamaño de página de la memoria virtual (4096 bytes / 4KB) para alinear operaciones de I/O.
   * Archivos > 100MB: Se envían a `Kernel Space` usando un "Chunk Buffer" enorme (64KB) para saturar el bus de disco y minimizar drásticamente los *Context Switches*.
-* **Evaluación de Cortocircuito (Short-circuit):** Antes de abrir descriptores de archivo costosos, se verifica `stat().st_size`. Si el origen y destino miden lo mismo, la operación de I/O de escritura se cancela inmediatamente.
+* **Evaluación de Cortocircuito:** Antes de abrir descriptores de archivo costosos, se verifica `stat().st_size`. Si el origen y destino miden lo mismo, la operación de I/O de escritura se cancela inmediatamente.
 
 ## 6. Diagramas
 
-### Arquitectura Lógica (Módulos)
+### Arquitectura Lógica (Módulos generales)
 ```mermaid
 graph TD
-    A[main.c : Interfaz y Benchmark] -->|Solicita Análisis| B(choose_strategy.c : Inteligencia)
-    B -->|Usa| D[sys/stat.h : Metadatos OS]
-    A -->|Ordena Copia + Estrategia| C(backup_engine.c : Motor Kernel)
-    C -->|I/O System Calls| E[Disk / OS Kernel]
-    F[smart_copy.h : Contratos y Macros] -.->|Incluido en| A
-    F -.->|Incluido en| B
-    F -.->|Incluido en| C
+    %% Definición de Nodos (Con saltos de línea para que los cuadros no se estiren)
+    A["main.c<br>Interfaz y Benchmark"]
+    B["choose_strategy.c<br>Inteligencia"]
+    C["backup_engine.c<br>Motor Kernel"]
+    D["sys/stat.h<br>Metadatos OS"]
+    E["Disk / OS Kernel<br>Almacenamiento"]
+    F["smart_copy.h<br>Contratos y Macros"]
 
+    %% Conexiones y Flujo
+    A -->|"1. Solicita<br>Análisis"| B
+    B -->|"Usa"| D
+    A -->|"2. Ordena Copia<br>+ Estrategia"| C
+    C -->|"I/O System<br>Calls"| E
+    
+    %% Dependencias de Cabeceras
+    F -.->|"Incluido en"| A
+    F -.->|"Incluido en"| B
+    F -.->|"Incluido en"| C
+```
 ### Arquitectura Física (Estructura de los directorios)
-    smart_backup_utility/
+```text
+smart_backup/
 ├── bin/
-│   └── SmartBackup            (Ejecutable final)
+│   └── Adaptguard            (Ejecutable final)
 ├── docs/
 │   ├── ARCHITECTURE.md       (Este documento)
 │   └── reporte.pdf           (Análisis de rendimiento)
 ├── include/
+│   ├── menu.h                (Definición de funciones a usar en el menú)
 │   └── smart_copy.h          (Cabeceras)
 ├── src/
 │   ├── main.c                (Capa de Usuario / Interfaz)
 │   ├── choose_strategy.c     (Lógica de decisión)
+│   ├── menu.c                (Implementación de las funciones del menú)
 │   └── backup_engine.c       (Capa de Kernel simulada)
 ├── tests/
-│   ├── bench_1kb.sh          (Scripts de prueba)
-│   └── ...
+│   ├── bench_1gb.sh          (Scripts de prueba)
+│   ├── bench_1kb.sh
+│   └── bench_1mb.sh 
 └── Makefile                  (Orquestador de compilación)
+```
 
 ## Flujo de datos
 
-sequenceDiagram
-    participant U as Usuario
-    participant M as Main
-    participant S as Strategy
-    participant B as Backup Engine
-    participant OS as Sistema Operativo
-    
+Diagrama de secuencia:
+
+
+### Igualdades:
+    - U: Usuario
+    - M: Main
+    - S: Strategy
+    - B: Backup Engine
+    - SO: Sistema Operativo
+### Flujo:
+```text
     U->>M: Selecciona archivo a respaldar
     M->>S: needs_backup(src, dst)
     S->>OS: stat(archivos)
@@ -92,14 +113,4 @@ sequenceDiagram
     B->>OS: close(), free()
     B-->>M: COPY_OK
     M-->>U: "Backup exitoso"
-
-    ## Ejemplos de ejecuciones de uso
-
-    Ejemplo de ejecución normal (Respaldo inteligente):
-El usuario lanza ./bin/SmartBackup y elige la opción [2] Respaldar un archivo. Selecciona un video de 500MB. El sistema detecta que el tamaño supera los 100MB, asigna la bandera STRATEGY_KERNEL_64KB, aloca un buffer en memoria de 64KB y ejecuta un bucle de llamadas read/write de alto rendimiento, reportando éxito en pantalla.
-
-Ejemplo en modo Evaluación/Benchmark:
-El usuario elige la opción [5] Benchmark. El sistema genera archivos temporales dummy en tiempo de ejecución. Llama a la copia forzando el modo User Space (con librería estándar) y mide el tiempo con clock_gettime. Luego hace lo mismo forzando el Kernel Space. Imprime una tabla comparativa demostrando en milisegundos por qué la arquitectura diseñada es superior para archivos pesados.
-
-Ejemplo de prueba rápida:
-El desarrollador ejecuta make clean && make. Una vez compilado, desde la terminal ejecuta ./tests/bench_1gb.sh. El script automatiza la creación de un archivo de 1 Gigabyte usando /dev/urandom y prueba directamente el rendimiento extremo del motor del kernel sin pasar por el menú interactivo, validando la estabilidad del sistema bajo carga pesada.
+```
